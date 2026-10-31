@@ -53,12 +53,21 @@ fn validate_url(url: &str) -> Result<()> {
     if url.trim().is_empty() {
         return Err(Error::from_reason("url must not be empty"));
     }
-    if !url.contains("://") {
+    if !is_absolute_url(&url) {
         return Err(Error::from_reason(
             "url must be an absolute URL with a scheme (e.g. https://...)",
         ));
     }
     Ok(())
+}
+
+/// Whether `url` carries a scheme the system can resolve.
+///
+/// `mailto:` is accepted without `//` because that is its standard form, and
+/// the plugin routes it through an implicit want rather than through the App
+/// Linking opener that needs the `//`.
+fn is_absolute_url(url: &str) -> bool {
+    url.contains("://") || url.starts_with("mailto:")
 }
 
 /// Extension trait supplied by the capability package, never by `openharmony-ability` core.
@@ -110,5 +119,14 @@ mod tests {
         assert!(validate_url("https://example.com/path?a=1").is_ok());
         assert!(validate_url("").is_err());
         assert!(validate_url("example.com").is_err());
+    }
+
+    #[test]
+    fn url_validation_accepts_mailto() {
+        // mailto has no `//`, so it is accepted by scheme rather than by the
+        // App Linking shape; the ArkTS side routes it through an implicit want.
+        assert!(validate_url("mailto:someone@example.com").is_ok());
+        assert!(is_absolute_url("mailto:someone@example.com"));
+        assert!(!is_absolute_url("javascript:alert(1)"));
     }
 }
