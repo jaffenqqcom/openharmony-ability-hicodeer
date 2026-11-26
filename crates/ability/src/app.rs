@@ -69,6 +69,15 @@ unsafe extern "C" {
         buffer_size: i32,
         write_length: *mut i32,
     ) -> i32;
+
+    /// The application's own files directory (libability_runtime.so, API 16+).
+    /// This is the same directory ArkTS exposes as `context.filesDir`, and it is
+    /// the one place inside the sandbox that survives restarts.
+    fn OH_AbilityRuntime_ApplicationContextGetFilesDir(
+        buffer: *mut std::ffi::c_char,
+        buffer_size: i32,
+        write_length: *mut i32,
+    ) -> i32;
 }
 
 /// Returns the resfile directory of the given module through the native
@@ -91,6 +100,29 @@ pub fn application_resource_dir(module_name: &str) -> Result<String> {
     if code != 0 || write_length <= 0 {
         return Err(Error::from_reason(format!(
             "application_resource_dir({module_name}) failed with code {code}"
+        )));
+    }
+    Ok(String::from_utf8_lossy(&buffer[..write_length as usize]).into_owned())
+}
+
+/// Returns the application's files directory through the native
+/// application-context API. Everything the program keeps across restarts lives
+/// here: the sandbox has no HOME and no XDG_CONFIG_HOME to fall back on.
+pub fn application_files_dir() -> Result<String> {
+    const BUFFER_SIZE: usize = 1024;
+    let mut buffer = vec![0u8; BUFFER_SIZE];
+    let mut write_length: i32 = 0;
+    // ABILITY_RUNTIME_ERROR_CODE_NO_ERROR == 0.
+    let code = unsafe {
+        OH_AbilityRuntime_ApplicationContextGetFilesDir(
+            buffer.as_mut_ptr() as *mut std::ffi::c_char,
+            buffer.len() as i32,
+            &mut write_length,
+        )
+    };
+    if code != 0 || write_length <= 0 {
+        return Err(Error::from_reason(format!(
+            "application_files_dir failed with code {code}"
         )));
     }
     Ok(String::from_utf8_lossy(&buffer[..write_length as usize]).into_owned())
