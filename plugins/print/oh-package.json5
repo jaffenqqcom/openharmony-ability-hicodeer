@@ -1,0 +1,14 @@
+{
+  "author": {
+    "name": "harmony-contrib",
+  },
+  "dependencies": {
+    "@ohos-rs/ability": "file:../../native_ability",
+  },
+  "description": "print files with the system print page, capability plugin for @ohos-rs/ability",
+  "keywords": ["ohos-rs", "NAPI", "Rust", "node-addon", "openharmony", "harmonynext"],
+  "license": "MIT OR Apache-2.0",
+  "main": "index.ets",
+  "name": "@ohos-rs/ability-plugin-print",
+  "version": "1.0.0-beta.1",
+}
