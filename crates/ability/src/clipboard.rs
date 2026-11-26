@@ -2,9 +2,12 @@
 //!
 //! Wraps `libpasteboard` (`OH_Pasteboard_*`) and `libudmf` (`OH_Udmf*`) so Rust
 //! can read and write the system clipboard directly, without the ArkTS
-//! `@ohos.pasteboard` permission gate. Writing needs no permission; reading
-//! mirrors what warp-ohos does (`OH_Pasteboard_GetData`) and does not depend on
-//! `ohos.permission.READ_PASTEBOARD`.
+//! `@ohos.pasteboard` layer. Writing needs no permission. Reading does:
+//! `OH_Pasteboard_GetData` answers 201 (`ERR_PERMISSION_ERROR`) unless the
+//! caller holds `ohos.permission.READ_PASTEBOARD`, a system_basic grant an
+//! ordinary bundle cannot declare (the installer rejects it). In-app copies
+//! still round-trip, so the last text written here is kept as a fallback for
+//! the reads the system refuses.
 //!
 //! Three flavours travel: plain text, HTML, and encoded images. Images are
 //! stored as `general.*` general entries, which carry the encoded file bytes —
@@ -13,6 +16,12 @@
 
 use std::ffi::{c_char, c_int, c_uchar, c_uint, c_void, CStr, CString};
 use std::slice;
+use std::sync::Mutex;
+
+/// The plain text this process wrote to the pasteboard last. A read that the
+/// system refuses (status 201) falls back to it, so text copied inside the
+/// application can always be pasted back.
+static LAST_COPY: Mutex<Option<String>> = Mutex::new(None);
 
 /// libpasteboard.so (API 13+).
 #[link(name = "pasteboard")]
@@ -109,6 +118,9 @@ pub fn write_content(content: &ClipboardContent) -> bool {
         }
         let result = write_content_inner(pasteboard, content);
         OH_Pasteboard_Destroy(pasteboard);
+        if result {
+            remember(&content.plain_text);
+        }
         result
     }
 }
@@ -291,15 +303,56 @@ pub fn read_content() -> ClipboardContent {
             log::error!("clipboard::read_content: OH_Pasteboard_Create failed");
             return ClipboardContent::default();
         }
-        let content = read_content_inner(pasteboard);
+        let mut status: c_int = 0;
+        let content = read_content_inner(pasteboard, &mut status);
         OH_Pasteboard_Destroy(pasteboard);
+        if status != 0 {
+            // A refused read still leaves the text this process copied last
+            // available, which is what an in-app copy and paste needs.
+            let fallback = local_content();
+            if !fallback.plain_text.is_empty() {
+                log::warn!(
+                    "clipboard::read_content: status {status}; falling back to the text this process copied last ({} byte(s))",
+                    fallback.plain_text.len()
+                );
+            }
+            return fallback;
+        }
+        // Keep the local copy level with what the clipboard really holds, so a
+        // refused read later falls back to the text that was there rather than
+        // to something this process copied long ago.
+        remember(&content.plain_text);
         content
     }
 }
 
-unsafe fn read_content_inner(pasteboard: *mut c_void) -> ClipboardContent {
+/// Keeps `text` as what this process last saw on the clipboard.
+fn remember(text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    match LAST_COPY.lock() {
+        Ok(mut slot) => *slot = Some(text.to_string()),
+        Err(e) => log::error!("clipboard: the local copy is poisoned: {e}"),
+    }
+}
+
+/// What this process copied last, shaped like a read result.
+fn local_content() -> ClipboardContent {
+    let text = match LAST_COPY.lock() {
+        Ok(slot) => slot.clone(),
+        Err(e) => {
+            log::error!("clipboard::read_content: the local copy is poisoned: {e}");
+            None
+        }
+    };
+    ClipboardContent { plain_text: text.unwrap_or_default(), ..ClipboardContent::default() }
+}
+
+unsafe fn read_content_inner(pasteboard: *mut c_void, status_out: &mut c_int) -> ClipboardContent {
     let mut status: c_int = 0;
     let data = unsafe { OH_Pasteboard_GetData(pasteboard, &mut status) };
+    *status_out = status;
     if data.is_null() || status != 0 {
         log::warn!("clipboard::read_content: OH_Pasteboard_GetData status={status}");
         if !data.is_null() {
