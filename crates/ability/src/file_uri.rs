@@ -111,6 +111,32 @@ pub fn ensure_root_authorized(path: &str) -> PathBuf {
     uri_to_local_path(&uri).unwrap_or_else(|| PathBuf::from(path))
 }
 
+/// Authorizes the directory that holds `path`.
+///
+/// The picker grants one selected file, but `std::fs` reaches it by path and the
+/// sandbox allows a path only while the directory above it is granted — the grant
+/// a folder picked in a host leaves behind. Persisting and activating the parent's
+/// URI gives that, so creating and writing the file works afterwards.
+pub fn authorize_parent(path: &str) -> bool {
+    let Some(parent) = std::path::Path::new(path).parent() else {
+        log::warn!("file_uri::authorize_parent: {path} has no parent");
+        return false;
+    };
+    let Some(parent) = parent.to_str() else {
+        log::warn!("file_uri::authorize_parent: {path:?} is not valid UTF-8");
+        return false;
+    };
+    let Some(uri) = path_to_uri(parent) else {
+        return false;
+    };
+    let persisted = persist_permission(&uri);
+    let activated = activate_permission(&uri);
+    log::info!(
+        "file_uri::authorize_parent: {parent} uri={uri} persist={persisted} activate={activated}"
+    );
+    persisted || activated
+}
+
 /// Convert a local path to its OHOS URI form via `OH_FileUri_GetUriFromPath`.
 fn path_to_uri(path: &str) -> Option<String> {
     let c_path = CString::new(path).ok()?;
