@@ -87,9 +87,23 @@ impl BridgePlugin for ImeBridgePlugin {
             }
             PREVIEW_TEXT_EVENT => {
                 let request = event.decode::<ImePreviewText>()?;
-                // Preview (composition) text is advisory; the editor drives its own
-                // marked-text path, so we acknowledge without a separate event.
-                let _ = request;
+                // The composition string (pinyin, before a candidate is picked):
+                // the editor shows it as marked text and replaces it on commit.
+                // ArkTS counts UTF-16 code units, the text layer counts
+                // characters, so both ends go through char_index.
+                let active = if request.start >= 0 && request.end > request.start {
+                    Some((
+                        char_index(&request.text, request.start as usize),
+                        char_index(&request.text, request.end as usize),
+                    ))
+                } else {
+                    None
+                };
+                log::debug!("ime: preview {:?} active={active:?}", request.text);
+                Self::push_input(InputEvent::ImeEvent(ImeEvent::PreviewEvent {
+                    text: request.text,
+                    active,
+                }));
                 event.respond(ImeAck { accepted: true })
             }
             other => Err(Error::from_reason(format!(
@@ -164,6 +178,19 @@ pub struct ImePreviewText {
 }
 
 impl_bridge_napi_type!(ImePreviewText, "ohos.ime.PreviewText");
+
+/// Converts a UTF-16 offset, which is what the ArkTS range reports, into the
+/// character index the text layer works with.
+fn char_index(text: &str, utf16_offset: usize) -> usize {
+    let mut units = 0usize;
+    for (count, ch) in text.chars().enumerate() {
+        if units >= utf16_offset {
+            return count;
+        }
+        units += ch.len_utf16();
+    }
+    text.chars().count()
+}
 
 /// Acknowledgement returned for every main-thread IME event.
 ///
@@ -292,10 +319,30 @@ impl ImeExt for OpenHarmonyApp {
 
 #[cfg(test)]
 mod tests {
-    use super::{ImeBridgePlugin, ImeExt};
+    use super::{ImeBridgePlugin, ImeExt, char_index};
     use openharmony_ability::{
         BridgeContextRequirement, BridgeNapiType, BridgePlugin, OpenHarmonyApp,
     };
+
+    #[test]
+    fn plain_text_offsets_are_character_indexes() {
+        assert_eq!(char_index("nihao", 0), 0);
+        assert_eq!(char_index("nihao", 3), 3);
+        assert_eq!(char_index("你好世界", 2), 2);
+    }
+
+    #[test]
+    fn an_offset_past_the_end_stops_at_the_end() {
+        assert_eq!(char_index("abc", 99), 3);
+    }
+
+    #[test]
+    fn a_surrogate_pair_counts_as_one_character() {
+        // The emoji is two UTF-16 code units but one character.
+        let text = "a🤖b";
+        assert_eq!(char_index(text, 1), 1);
+        assert_eq!(char_index(text, 3), 2);
+    }
 
     #[test]
     fn ime_plugin_targets_the_ui_context() {

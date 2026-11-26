@@ -125,9 +125,18 @@ pub fn ui_input_event_to_input_event(event: &ArkUIInputEvent) -> Option<InputEve
     }))
 }
 
+/// An event from the input method session.
+///
+/// Adding a variant is a breaking change for every downstream exhaustive
+/// `match`; a new variant ships with a bump of the crate's minor version and a
+/// note in the changelog, never as a drop-in change.
 #[derive(Clone)]
 pub enum ImeEvent {
     TextInputEvent(TextInputEventData),
+    /// Composition text the IME shows before a candidate is picked, and the
+    /// character range of it the IME highlights (a pinyin syllable travelling
+    /// with its candidate list). Offsets are character indexes, not bytes.
+    PreviewEvent { text: String, active: Option<(usize, usize)> },
     BackspaceEvent(i32),
     ImeStatusEvent(KeyboardStatus),
     EnterEvent(i32),
@@ -138,6 +147,9 @@ impl Debug for ImeEvent {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ImeEvent::TextInputEvent(data) => write!(f, "TextInputEvent: {:?}", data),
+            ImeEvent::PreviewEvent { text, active } => {
+                write!(f, "PreviewEvent: {text:?} active={active:?}")
+            }
             ImeEvent::BackspaceEvent(len) => write!(f, "BackspaceEvent: delete length is {}", len),
             ImeEvent::ImeStatusEvent(status) => write!(f, "ImeStatusEvent: {:?}", status),
             ImeEvent::EnterEvent(key) => write!(f, "EnterEvent: {:?}", key),

@@ -193,7 +193,10 @@ export class ImePlugin extends AsyncPluginBase {
     try {
       controller.attachWithUIContext(context.getUIContext(), TEXT_CONFIG);
       // Registration is guarded by `callbacksRegistered`, so retrying never
-      // stacks a second handler set on the same controller.
+      // stacks a second handler set on the same controller. It has to stay after
+      // the attach: an InputMethodController refuses on() before the client is
+      // bound, answering "input method client detached. need to be attached
+      // first".
       this.registerCallbacksOnce();
       this.attached = true;
     } catch (error) {
@@ -262,6 +265,11 @@ export class ImePlugin extends AsyncPluginBase {
         start: range.start ?? 0,
         end: range.end ?? 0,
       });
+    });
+    // Composition over: an empty preview clears the marked text, exactly as
+    // setPreviewText("") does.
+    controller.on("finishTextPreview", (): void => {
+      this.hookContext?.invokeNativeSync(PREVIEW_TEXT, "ohos.ime.PreviewText", ACK, { text: "", start: 0, end: 0 });
     });
     controller.on("sendKeyboardStatus", (status: inputMethod.KeyboardStatus): void => {
       this.hookContext?.invokeNativeSync(KEYBOARD_STATUS, "ohos.ime.KeyboardStatus", ACK, {
