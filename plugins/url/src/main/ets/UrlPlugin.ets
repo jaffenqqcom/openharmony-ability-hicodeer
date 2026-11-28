@@ -9,11 +9,14 @@ import {
 const OPEN_REQUEST_TYPE = "ohos.url.OpenRequest";
 const OPEN_RESPONSE_TYPE = "ohos.url.OpenResponse";
 
-// `openLink` only resolves App Linking targets, which are http(s). A mailto
-// link has to go through an implicit want instead, so the two schemes travel
-// different paths to the system.
+// A mailto link goes to whatever handles sendToData; a web page goes to a
+// browser through viewData plus the browsable entity. `openLink` is not used:
+// it resolves App Linking targets only, so a plain https address started the
+// browser without carrying the address to it.
 const MAILTO_SCHEME = "mailto:";
 const SEND_TO_DATA_ACTION = "ohos.want.action.sendToData";
+const VIEW_DATA_ACTION = "ohos.want.action.viewData";
+const BROWSABLE_ENTITY = "entity.system.browsable";
 
 interface UrlOpenRequest {
   url: string;
@@ -56,15 +59,10 @@ export class UrlPlugin extends AsyncPluginBase {
     }
     const request = parseOpenRequest(payload);
     try {
-      if (request.url.startsWith(MAILTO_SCHEME)) {
-        const want: Want = {
-          action: SEND_TO_DATA_ACTION,
-          uri: request.url,
-        };
-        await context.abilityContext.startAbility(want);
-      } else {
-        await context.abilityContext.openLink(request.url);
-      }
+      const want: Want = request.url.startsWith(MAILTO_SCHEME)
+        ? { action: SEND_TO_DATA_ACTION, uri: request.url }
+        : { action: VIEW_DATA_ACTION, entities: [BROWSABLE_ENTITY], uri: request.url };
+      await context.abilityContext.startAbility(want);
     } catch (error) {
       throw new Error(`open url failed: ${String(error)}`);
     }
