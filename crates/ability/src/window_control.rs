@@ -13,9 +13,9 @@ use std::sync::{
 
 use napi_derive_ohos::napi;
 use napi_ohos::{
+    Result,
     bindgen_prelude::Function,
     threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode},
-    Result,
 };
 
 /// The ArkTS-side main-window actions.
@@ -125,6 +125,75 @@ pub fn toggle_main_window_maximize() -> bool {
     })
 }
 
+/// The ArkTS-side full-screen action.
+///
+/// It is a port of its own, not a sixth argument of [`set_window_actions`],
+/// so an older ArkTS package keeps working: the port is simply never
+/// registered.
+static WINDOW_FULLSCREEN_ACTION: LazyLock<RwLock<Option<Arc<ThreadsafeFunction<bool, ()>>>>> =
+    LazyLock::new(|| RwLock::new(None));
+
+/// Whether the main window is in full screen, as last reported by ArkTS.
+static MAIN_WINDOW_FULLSCREEN: AtomicBool = AtomicBool::new(false);
+
+/// Registers the ArkTS full-screen action for the current ability session.
+///
+/// `env` only ties the `Function` lifetimes; it is not read.
+#[napi]
+pub fn set_window_fullscreen_action(
+    _env: &napi_ohos::Env,
+    fullscreen: Function<'_, bool, ()>,
+) -> Result<()> {
+    let fullscreen = fullscreen
+        .build_threadsafe_function()
+        .callee_handled::<true>()
+        .build()?;
+    let mut guard = (*WINDOW_FULLSCREEN_ACTION)
+        .write()
+        .map_err(|_| napi_ohos::Error::from_reason("Failed to write WINDOW_FULLSCREEN_ACTION"))?;
+    // A recreated ability session replaces the previous session's closure;
+    // the replaced threadsafe function is released with the old value.
+    guard.replace(Arc::new(fullscreen));
+    Ok(())
+}
+
+/// Puts the ability's main window in full screen, or takes it out of it.
+///
+/// Returns `false` when ArkTS has not registered its full-screen action yet.
+pub fn set_main_window_fullscreen(fullscreen: bool) -> bool {
+    let action = match WINDOW_FULLSCREEN_ACTION.read() {
+        Ok(guard) => guard.clone(),
+        Err(error) => {
+            log::error!(
+                "window_control::set_main_window_fullscreen: the full-screen lock is poisoned: {error}"
+            );
+            return false;
+        }
+    };
+    let Some(action) = action else {
+        log::warn!(
+            "window_control::set_main_window_fullscreen: ArkTS has not registered the full-screen action"
+        );
+        return false;
+    };
+    action.call(Ok(fullscreen), ThreadsafeFunctionCallMode::NonBlocking);
+    true
+}
+
+/// Records the main window's full-screen state as reported by ArkTS.
+///
+/// The window frame reads this synchronously to hide its own buttons while
+/// the window is in full screen, so the value mirrors the ArkTS side instead
+/// of querying it per frame.
+#[napi]
+pub fn set_main_window_fullscreen_state(fullscreen: bool) {
+    MAIN_WINDOW_FULLSCREEN.store(fullscreen, Ordering::Release);
+}
+
+/// Whether the main window is in full screen, as last reported by ArkTS.
+pub fn is_main_window_fullscreen() -> bool {
+    MAIN_WINDOW_FULLSCREEN.load(Ordering::Acquire)
+}
 /// Records the main window's maximized state as reported by ArkTS.
 ///
 /// The title bar reads this synchronously to pick the maximize or restore icon,

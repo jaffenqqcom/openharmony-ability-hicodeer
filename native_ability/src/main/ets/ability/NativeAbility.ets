@@ -336,6 +336,75 @@ export class NativeAbility extends UIAbility {
     );
   }
 
+
+  /**
+   * Hands the ability host's full-screen action to the native module. It is a port of its own, so a
+   * native module built before it exists simply does not export it.
+   */
+  private attachFullscreenAction(module: Module): void {
+    if (typeof module.setWindowFullscreenAction !== "function") {
+      console.warn("[NativeAbility] the native module exports no setWindowFullscreenAction port");
+      return;
+    }
+    module.setWindowFullscreenAction!((fullscreen: boolean): void => {
+      this.applyFullscreenMainWindow(module, fullscreen);
+    });
+  }
+
+  /**
+   * Enters or leaves full screen on the main window.
+   *
+   * Entering maximizes in the full-screen presentation and turns the immersive layout on, so the
+   * content covers the screen and the dock stays hidden. Leaving turns the immersive layout off
+   * and nothing else: the program remembers the bounds from before and asks for them back itself.
+   */
+  private applyFullscreenMainWindow(module: Module, fullscreen: boolean): void {
+    const win = this.observedWindow;
+    if (win === undefined) {
+      console.warn("[NativeAbility] full screen requested before the main window was observed");
+      return;
+    }
+    if (!fullscreen) {
+      this.showSystemBars(win);
+      this.reportFullscreen(module, win);
+      return;
+    }
+    win.maximize(window.MaximizePresentation.ENTER_IMMERSIVE_DISABLE_TITLE_AND_DOCK_HOVER)
+      .then((): void => {
+        try {
+          win.setImmersiveModeEnabledState(true);
+        } catch (error) {
+          console.warn(`[NativeAbility] unable to enable the immersive layout: ${String(error)}`);
+        }
+        this.syncMaximizedState(win);
+        this.reportFullscreen(module, win);
+      })
+      .catch((error: BusinessError): void => {
+        console.error(`[NativeAbility] unable to enter full screen: ${String(error)}`);
+        this.reportFullscreen(module, win);
+      });
+  }
+
+  /**
+   * Mirrors the window's live immersive state into the native side.
+   *
+   * The native window frame hides its own buttons while the window is in full screen, so it reads
+   * the state the window reports rather than what was last asked.
+   */
+  private reportFullscreen(module: Module, win: window.Window): void {
+    let fullscreen = false;
+    try {
+      fullscreen = win.getImmersiveModeEnabledState();
+    } catch (error) {
+      console.warn(`[NativeAbility] unable to read the immersive state: ${String(error)}`);
+      return;
+    }
+    try {
+      module.setMainWindowFullscreenState?.(fullscreen);
+    } catch (error) {
+      console.warn(`[NativeAbility] unable to report the full-screen state: ${String(error)}`);
+    }
+  }
   private toggleMaximizeMainWindow(): void {
     const win = this.observedWindow;
     if (win === undefined) {
@@ -837,6 +906,7 @@ export class NativeAbility extends UIAbility {
         BridgeHostRegistry.attachApplicationLifecycle(sessionId, loaded.moduleName, lifecycle);
         this.attachBridgeSinks(sessionId, loaded.moduleName, loaded.module);
         this.attachWindowActions(loaded.module);
+        this.attachFullscreenAction(loaded.module);
         this.attachAbilityActions(loaded.module);
         this.attachRunningLockActions(loaded.module);
         this.attachNotificationManagerActions(loaded.module);

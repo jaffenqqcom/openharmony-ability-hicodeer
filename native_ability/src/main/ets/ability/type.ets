@@ -138,6 +138,16 @@ export interface Module {
    */
   setMainWindowMaximized?: (maximized: boolean) => void;
   /**
+   * Hands the native module the ability host's full-screen action. Full screen is maximization in
+   * the full-screen presentation plus the immersive layout, both ArkTS-only.
+   */
+  setWindowFullscreenAction?: (fullscreen: (value: boolean) => void) => void;
+  /**
+   * Reports the main window's full-screen state so the native window frame can hide its own
+   * buttons without querying ArkTS while rendering.
+   */
+  setMainWindowFullscreenState?: (fullscreen: boolean) => void;
+  /**
    * Hands the native module the ability host's own lifecycle actions. Finishing an ability is
    * ArkTS-only, so the host supplies its own closure instead.
    */
