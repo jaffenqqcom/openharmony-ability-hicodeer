@@ -565,6 +565,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "openharmony-ability-plugin-filetrash"
+version = "1.0.0-beta.1"
+dependencies = [
+ "napi-derive-ohos",
+ "napi-ohos",
+ "openharmony-ability",
+]
+
+[[package]]
 name = "openharmony-ability-plugin-ime"
 version = "1.0.0-beta.1"
 dependencies = [
