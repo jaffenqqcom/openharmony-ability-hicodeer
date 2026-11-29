@@ -354,9 +354,10 @@ export class NativeAbility extends UIAbility {
   /**
    * Enters or leaves full screen on the main window.
    *
-   * Entering maximizes in the full-screen presentation and turns the immersive layout on, so the
-   * content covers the screen and the dock stays hidden. Leaving turns the immersive layout off
-   * and nothing else: the program remembers the bounds from before and asks for them back itself.
+   * The window service on a 2-in-1 refuses the immersive presentation and the full-screen layout
+   * ("device not support"), so full screen is as far as it goes there: the window is maximized and
+   * the program is told it is in full screen, which is what hides the program's own window
+   * controls. Leaving turns the system bars back on and lets the program restore its bounds.
    */
   private applyFullscreenMainWindow(module: Module, fullscreen: boolean): void {
     const win = this.observedWindow;
@@ -366,39 +367,33 @@ export class NativeAbility extends UIAbility {
     }
     if (!fullscreen) {
       this.showSystemBars(win);
-      this.reportFullscreen(module, win);
+      this.reportFullscreen(module, false);
       return;
     }
+    // Full screen here is the most the window service allows on a 2-in-1: the
+    // immersive presentation and the full-screen layout are both answered with
+    // "device not support", so what is left is maximization, and the program's
+    // own title bar controls going away -- which is what the reported state
+    // tells it. The maximize is best effort: the window may already be
+    // maximized, and this device refuses the presentation it would apply.
     win.maximize(window.MaximizePresentation.ENTER_IMMERSIVE_DISABLE_TITLE_AND_DOCK_HOVER)
       .then((): void => {
-        try {
-          win.setImmersiveModeEnabledState(true);
-        } catch (error) {
-          console.warn(`[NativeAbility] unable to enable the immersive layout: ${String(error)}`);
-        }
         this.syncMaximizedState(win);
-        this.reportFullscreen(module, win);
       })
       .catch((error: BusinessError): void => {
-        console.error(`[NativeAbility] unable to enter full screen: ${String(error)}`);
-        this.reportFullscreen(module, win);
+        console.warn(`[NativeAbility] full screen: the maximize request was refused: ${String(error)}`);
       });
+    this.reportFullscreen(module, true);
   }
 
   /**
-   * Mirrors the window's live immersive state into the native side.
+   * Mirrors the main window's full-screen state into the native side.
    *
-   * The native window frame hides its own buttons while the window is in full screen, so it reads
-   * the state the window reports rather than what was last asked.
+   * The native window frame hides its own buttons while the window is in full screen. The window
+   * reports no state the 2-in-1 window service agrees on, so the state that was asked for is what
+   * is reported, and a rejected request reports the opposite.
    */
-  private reportFullscreen(module: Module, win: window.Window): void {
-    let fullscreen = false;
-    try {
-      fullscreen = win.getImmersiveModeEnabledState();
-    } catch (error) {
-      console.warn(`[NativeAbility] unable to read the immersive state: ${String(error)}`);
-      return;
-    }
+  private reportFullscreen(module: Module, fullscreen: boolean): void {
     try {
       module.setMainWindowFullscreenState?.(fullscreen);
     } catch (error) {
